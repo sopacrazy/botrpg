@@ -49,22 +49,25 @@ client.on('qr', (qr) => {
 
 client.on('ready', () => {
     loadContexts(); // Carrega contextos salvos
-    console.log('\n✅ O Mestre das Sombras está online!');
-    console.log('🏰 Aguardando mensagens...\n');
-    console.log('NOTA: Envie "!id" em qualquer grupo para ver o ID dele aqui e no chat.\n');
+    console.log('\n✅ GANDALF (MESTRE DAS SOMBRAS) ESTÁ ONLINE!');
+    console.log('🏰 Aguardando comandos no grupo...\n');
+    console.log('--- READY ---');
 });
 
 client.on('message', async msg => {
     const chat = await msg.getChat();
     const command = msg.body.trim().toLowerCase();
 
+    // Log para ver se o bot está recebendo as mensagens
+    console.log(`📩 Mensagem recebida em [${chat.name || msg.from}]: ${msg.body}`);
+
     // === COMANDOS DE DIAGNÓSTICO (Funcionam sempre no grupo) ===
 
     if (command === '!id') {
         const chatId = chat.id._serialized;
-        console.log(`Solicitação de ID recebida de: ${chatId}`);
-        // Responde no chat com o ID para facilitar a cópia
-        await msg.reply(`📍 **Identificador deste chat:**\n\`${chatId}\`\n\nCopie este código e cole no seu arquivo .env em WHATSAPP_GROUP_ID.`);
+        console.log(`📍 Solicitação de ID recebida de: ${chatId}`);
+        // Usa client.sendMessage para maior confiabilidade
+        await client.sendMessage(msg.from, `📍 **Identificador deste chat:**\n\`${chatId}\`\n\nCopie este código e cole no seu arquivo .env em WHATSAPP_GROUP_ID.`);
         return;
     }
 
@@ -90,36 +93,67 @@ client.on('message', async msg => {
     if (TARGET_GROUP_IDS.length === 0) return;
 
     // === CONTROLE DE SESSÃO ===
-
-    // Map para controlar se a aventura está ativa
-    if (!global.activeSessions) {
-        global.activeSessions = new Map(); // true/false
-    }
-    // Map para controlar o modo de jogo (adventure/story)
-    if (!global.sessionModes) {
-        global.sessionModes = new Map();
-    }
-    // Map para controlar se está aguardando escolha de modo
-    if (!global.awaitingModeSelection) {
-        global.awaitingModeSelection = new Map();
-    }
-    // Map para controlar se está aguardando descrição do personagem
-    if (!global.awaitingCharacterDescription) {
-        global.awaitingCharacterDescription = new Map();
-    }
-    // Map para armazenar contexto personalizado (TREINAMENTO)
-    if (!global.customContexts) {
-        global.customContexts = new Map();
-    }
-    // Map para aguardar escolha do treinamento (novo ou continuar)
-    if (!global.awaitingTrainingChoice) {
-        global.awaitingTrainingChoice = new Map();
-    }
+    // ... (Map setup remains same)
+    if (!global.activeSessions) global.activeSessions = new Map();
+    if (!global.sessionModes) global.sessionModes = new Map();
+    if (!global.awaitingModeSelection) global.awaitingModeSelection = new Map();
+    if (!global.awaitingCharacterDescription) global.awaitingCharacterDescription = new Map();
+    if (!global.customContexts) global.customContexts = new Map();
+    if (!global.awaitingTrainingChoice) global.awaitingTrainingChoice = new Map();
+    if (!global.personaActive) global.personaActive = new Map();
 
     const isSessionActive = global.activeSessions.get(msg.from) || false;
     const isAwaitingMode = global.awaitingModeSelection.get(msg.from) || false;
     const isAwaitingCharDesc = global.awaitingCharacterDescription.get(msg.from) || false;
     const isAwaitingTrainingChoice = global.awaitingTrainingChoice.get(msg.from) || false;
+    const isPersonaActive = global.personaActive.get(msg.from) || false;
+
+    /* === PERSONA GANDALF DESATIVADA (A pedido do usuário) ===
+    // === ATIVAÇÃO DA PERSONA ===
+    if (msg.body.toLowerCase().trim().includes("bom dia meus amigos")) {
+        global.personaActive.set(msg.from, true);
+        console.log(`🎮 GANDALF ATIVADO no chat: ${msg.from}`);
+        await client.sendMessage(msg.from, "Bom dia! Gandalf na área! Tudo certo por aí? Bora jogar alguma coisa ou só resenhar? =o");
+        return;
+    }
+
+    // === INTERAÇÃO COM A PERSONA (QUANDO MENCIONADO OU RESPONDIDO) ===
+    if (isPersonaActive) {
+        const mentions = await msg.getMentions();
+        const isMentioned = mentions.some(contact => contact.isMe);
+        
+        // Verifica se a mensagem é uma resposta (quoted message) ao próprio bot
+        let isReplyToMe = false;
+        if (msg.hasQuotedMsg) {
+            const quotedMsg = await msg.getQuotedMessage();
+            isReplyToMe = quotedMsg.fromMe;
+        }
+        
+        if (isMentioned || isReplyToMe) {
+             console.log(`🎮 Persona (Gamer) respondendo em ${msg.from}: ${msg.body}`);
+
+            // Recupera histórico
+            let history = histories.get(msg.from) || [];
+            history.push({ role: "user", content: msg.body });
+            
+            // Mantém contexto curto para agilidade
+            if (history.length > 15) history = history.slice(-15);
+            histories.set(msg.from, history);
+
+            await chat.sendStateTyping();
+            const customContext = global.customContexts.get(msg.from) || '';
+            
+            // Força a persona gamer mesmo que customContext exista
+            const response = await generateResponse(history, 'persona_chat', customContext);
+
+            history.push({ role: "assistant", content: response });
+            histories.set(msg.from, history);
+
+            await client.sendMessage(msg.from, response);
+            return;
+        }
+    }
+    */
 
     // COMANDOS DO RPG
 
@@ -520,87 +554,50 @@ Custo (PE):
     if (command === '!iniciar') {
         global.activeSessions.set(msg.from, false); // Pausa sessão anterior se houver
         global.awaitingCharacterDescription.set(msg.from, false); // Reseta
-        global.awaitingModeSelection.set(msg.from, true); // Aguarda escolha
+        global.awaitingModeSelection.set(msg.from, true); // Reutilizando este estado para aguardar o "sim"
 
-        await chat.sendMessage(
-            `📜 **Escolha o Estilo da sua Aventura:**\n\n` +
-            `1️⃣ **Modo História (RPG de Mesa)**\n` +
-            `_Narrativa densa, você escreve suas ações livremente._\n\n` +
-            `2️⃣ **Modo Aventura (Rápido)**\n` +
-            `_Ação rápida, opções simples (1, 2, 3)._\n\n` +
-            `3️⃣ **Criar Personagem (Estilo Anime)**\n` +
-            `_Crie uma arte épica do seu personagem antes de começar._\n\n` +
-            `🧠 **!treinamento**\n` +
-            `_Modo especial de personalização e memória estendida._\n\n` +
-            `👉 *Digite 1, 2 ou 3 para começar.*`
-        );
-        return;
-    }
+        const path = require('path');
+        const mestrePath = path.join(__dirname, 'mestre.png');
+        
+        const caption = 
+            `🏰 *O MESTRE DAS SOMBRAS CONVOCA VOCÊ!* 🏰\n\n` +
+            `Saudações, aventureiro. Uma nova saga está prestes a começar.\n\n` +
+            `Você está pronto para adentrar as profundezas deste mundo e escrever sua própria lenda?\n\n` +
+            `―――⚖️―――\n` +
+            `👉 *Digite "sim" para iniciar sua jornada.*`;
 
-    // === CRIAÇÃO DE PERSONAGEM ===
-    if (isAwaitingCharDesc) {
-        await chat.sendStateRecording();
-        await chat.sendMessage('🎨 *Invocando a arte das sombras...* (Isso pode levar alguns segundos)');
-
-        const imageUrl = await require('./src/rpgService').generateCharacterImage(msg.body); // Import dinâmico ou use o importado no topo
-        global.awaitingCharacterDescription.set(msg.from, false);
-
-        if (imageUrl) {
-            const media = await MessageMedia.fromUrl(imageUrl);
-            await client.sendMessage(msg.from, media, { caption: `🗡️ **Seu Personagem está pronto!**\n\n"${msg.body}"\n\nUse !iniciar para começar a aventura com ele!` });
+        if (fs.existsSync(mestrePath)) {
+            const media = MessageMedia.fromFilePath(mestrePath);
+            await client.sendMessage(msg.from, media, { caption: caption });
         } else {
-            await chat.sendMessage('⚠️ Ocorreu um erro ao gerar a imagem. Tente novamente com outra descrição.');
+            await chat.sendMessage(caption);
         }
         return;
     }
 
-    // === SELEÇÃO DE MODO ===
+    // === INICIANDO APÓS O "SIM" ===
     if (isAwaitingMode) {
-        // Opção 3: Criar Personagem
-        if (command === '3') {
-            global.awaitingModeSelection.set(msg.from, false);
-            global.awaitingCharacterDescription.set(msg.from, true);
-            await chat.sendMessage('🖌️ **Descreva seu personagem:**\n\nEx: _Um guerreiro de armadura negra com olhos vermelhos brilhantes, segurando uma espada gigante de cristal, cabelo branco longo, fundo de castelo gótico._\n\nQuanto mais detalhes, melhor! Pode escrever de forma simples que eu melhoro o estilo. ✨');
-            return;
-        }
-
-        let selectedMode = null;
-        if (command === '1') selectedMode = 'story';
-        if (command === '2') selectedMode = 'adventure';
-
-        if (selectedMode) {
+        if (command === 'sim') {
             global.awaitingModeSelection.set(msg.from, false);
             global.activeSessions.set(msg.from, true);
-            global.sessionModes.set(msg.from, selectedMode);
+            global.sessionModes.set(msg.from, 'story'); // Vai direto para o story
             histories.set(msg.from, []); // Reinicia histórico
 
-            // Pega o contexto personalizado (independente do modo)
             const customContext = global.customContexts.get(msg.from) || '';
-
-            const introText = selectedMode === 'story'
-                ? "Mestre, inicie uma saga de RPG literário profundo. Descreva o cenário inicial com detalhes sensoriais e PEÇA MINHA FICHA DE ATRIBUTOS antes de prosseguir."
-                : "Mestre, inicie uma aventura rápida e sombria. Descreva o cenário e dê 3 opções.";
-
+            const introText = "Mestre, inicie uma saga de RPG literário profundo. Descreva o cenário inicial com detalhes sensoriais e PEÇA MINHA FICHA DE ATRIBUTOS antes de prosseguir.";
             const introPrompt = [{ role: "user", content: introText }];
 
             await chat.sendStateTyping();
-
-            // Passa o modo escolhido para o gerador
-            const response = await generateResponse(introPrompt, selectedMode, customContext);
+            const response = await generateResponse(introPrompt, 'story', customContext);
 
             let history = [];
             history.push({ role: "assistant", content: response });
             histories.set(msg.from, history);
 
-            // Gera imagem para a introdução (REMOVIDO PARA ECONOMIA)
-            // await chat.sendStateRecording();
-            // const imageUrl = await generateIllustration(response);
-
-            // Envia apenas o texto
             await client.sendMessage(msg.from, response);
             return;
         } else {
-            await chat.sendMessage('⚠️ Opção inválida. Digite **1**, **2** ou **3**.');
+            // Se digitar qualquer outra coisa enquanto aguarda o sim, apenas ignora ou avisa
             return;
         }
     }
